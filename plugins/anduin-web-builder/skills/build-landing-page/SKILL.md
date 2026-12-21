@@ -11,7 +11,8 @@ The user's Anduin landing page builder is open in their browser. This plugin's `
 2. Call `list_builder_tools`, then `call_builder_tool` with `set_working` (`{"working": true}`) so the builder shows
    you are working, then `get_guide`, and follow the guide.
 3. Make the change with `call_builder_tool` (`read_page`, `get_schema`, `edit_page`, …), passing each tool's input as
-   an object.
+   an object. To work on another of the firm's pages, call `list_pages`, then `open_page` with its id (the user must
+   Save first if the page has changes); the builder reconnects to you there by itself, so carry on with `read_page`.
 4. Check your work: `call_builder_tool` with `check_page` for `desktop` and `mobile` on the sections you changed. Fix
    what it finds and check again.
 5. When you finish, or stop to ask the user something, call `set_working` with `{"working": false}`. Then tell the

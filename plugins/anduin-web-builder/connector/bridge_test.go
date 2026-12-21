@@ -181,23 +181,23 @@ func TestEveryPortTakenConnectSaysSo(t *testing.T) {
 	}
 	b := startBridge(t, Options{})
 	eq(t, b.Port(), 0)
-	eq(t, b.Connect("ABC234"), Result{Text: textPortsBusy, IsError: true})
+	eq(t, b.Connect(context.Background(), "ABC234"), Result{Text: textPortsBusy, IsError: true})
 }
 
 func TestPairsOnlyWithTheHandedOverCodeCaseInsensitively(t *testing.T) {
 	b := startBridge(t, Options{})
 	tab := openTab(t, b.Port())
-	wrong := b.Connect("ZZZ999")
+	wrong := b.Connect(context.Background(), "ZZZ999")
 	if !wrong.IsError || !strings.Contains(wrong.Text, "No builder is waiting with code ZZZ999") {
 		t.Fatalf("wrong code: %#v", wrong)
 	}
-	right := b.Connect(" abc234 ")
+	right := b.Connect(context.Background(), " abc234 ")
 	if right.IsError || !strings.Contains(right.Text, `(page titled "Home page")`) {
 		t.Fatalf("right code: %#v", right)
 	}
 	eq(t, tab.next(), map[string]any{"type": "paired"})
 	// Connecting again with the same code is not an error.
-	eq(t, b.Connect("ABC234").IsError, false)
+	eq(t, b.Connect(context.Background(), "ABC234").IsError, false)
 }
 
 func TestAnUnpairedTabNeverReceivesCalls(t *testing.T) {
@@ -211,7 +211,7 @@ func TestAnUnpairedTabNeverReceivesCalls(t *testing.T) {
 func TestRelaysListAndCallAndReturnsTheAnswers(t *testing.T) {
 	b := startBridge(t, Options{})
 	tab := openTab(t, b.Port())
-	b.Connect("ABC234")
+	b.Connect(context.Background(), "ABC234")
 	tab.next() // paired
 
 	listing := async(func() Result { return b.ListTools(context.Background()) })
@@ -236,7 +236,7 @@ func TestRelaysListAndCallAndReturnsTheAnswers(t *testing.T) {
 func TestTheAgentsInputReachesTheTabAsSentWithItsKeyOrder(t *testing.T) {
 	b := startBridge(t, Options{})
 	tab := openTab(t, b.Port())
-	b.Connect("ABC234")
+	b.Connect(context.Background(), "ABC234")
 	tab.next()
 	<-tab.raw // paired
 	input := `{"style":{"marginTop":"8px","margin":"0"}}`
@@ -252,7 +252,7 @@ func TestTheAgentsInputReachesTheTabAsSentWithItsKeyOrder(t *testing.T) {
 func TestClosingTheBridgeAnswersACallInFlight(t *testing.T) {
 	b := startBridge(t, Options{})
 	tab := openTab(t, b.Port())
-	b.Connect("ABC234")
+	b.Connect(context.Background(), "ABC234")
 	tab.next()
 	calling := async(func() Result { return b.CallTool(context.Background(), "update_theme", nil) })
 	tab.next()
@@ -263,7 +263,7 @@ func TestClosingTheBridgeAnswersACallInFlight(t *testing.T) {
 func TestAnAgentCancellationReachesTheTabAsCancel(t *testing.T) {
 	b := startBridge(t, Options{})
 	tab := openTab(t, b.Port())
-	b.Connect("ABC234")
+	b.Connect(context.Background(), "ABC234")
 	tab.next()
 	ctx, cancel := context.WithCancel(context.Background())
 	calling := async(func() Result { return b.CallTool(ctx, "update_theme", nil) })
@@ -276,7 +276,7 @@ func TestAnAgentCancellationReachesTheTabAsCancel(t *testing.T) {
 func TestTheTabGoingAwayMidCallAnswersItAsDisconnected(t *testing.T) {
 	b := startBridge(t, Options{})
 	tab := openTab(t, b.Port())
-	b.Connect("ABC234")
+	b.Connect(context.Background(), "ABC234")
 	tab.next()
 	calling := async(func() Result { return b.CallTool(context.Background(), "edit_page", nil) })
 	tab.next()
@@ -289,9 +289,9 @@ func TestANewPairingReplacesTheOldOneAndClosesTheOldTab(t *testing.T) {
 	b := startBridge(t, Options{})
 	first := openTab(t, b.Port(), withCode("ABC234"))
 	second := openTab(t, b.Port(), withCode("XYZ789"))
-	b.Connect("ABC234")
+	b.Connect(context.Background(), "ABC234")
 	first.next()
-	b.Connect("XYZ789")
+	b.Connect(context.Background(), "XYZ789")
 	eq(t, second.next(), map[string]any{"type": "paired"})
 	eq(t, first.waitClosed(), closeReplaced)
 }
@@ -325,7 +325,7 @@ func TestAFrameOverTheSizeCapClosesThatSocketAndTheBridgeKeepsServing(t *testing
 	big.send(strings.Repeat("x", 4096))
 	eq(t, big.waitClosed(), websocket.StatusMessageTooBig)
 	tab := openTab(t, b.Port(), withCode("AAAAA2"))
-	eq(t, b.Connect("AAAAA2").IsError, false)
+	eq(t, b.Connect(context.Background(), "AAAAA2").IsError, false)
 	eq(t, tab.next(), map[string]any{"type": "paired"})
 }
 
@@ -335,12 +335,12 @@ func TestASocketSaysHelloOnceEvenWhenPaired(t *testing.T) {
 	second := map[string]any{"type": "hello", "v": ProtocolVersion, "code": "XYZ789", "title": "Second"}
 	tab.send(second)
 	tick()
-	eq(t, b.Connect("XYZ789").IsError, true)
-	eq(t, b.Connect("ABC234").IsError, false)
+	eq(t, b.Connect(context.Background(), "XYZ789").IsError, true)
+	eq(t, b.Connect(context.Background(), "ABC234").IsError, false)
 	eq(t, tab.next(), map[string]any{"type": "paired"})
 	tab.send(second)
 	tick()
-	eq(t, b.Connect("XYZ789").IsError, true)
+	eq(t, b.Connect(context.Background(), "XYZ789").IsError, true)
 }
 
 func TestASocketThatNeverSaysHelloIsClosed(t *testing.T) {
@@ -362,7 +362,7 @@ func TestACodeOutsideTheAlphabetIsRefusedAndNeverPairs(t *testing.T) {
 	b := startBridge(t, Options{})
 	tab := openTab(t, b.Port(), withCode("ABC01L"))
 	eq(t, tab.waitClosed(), closeMalformed)
-	refused := b.Connect("ABC01L")
+	refused := b.Connect(context.Background(), "ABC01L")
 	if !refused.IsError || !strings.Contains(refused.Text, "No builder is waiting with code ABC01L") {
 		t.Fatalf("refused: %#v", refused)
 	}
@@ -374,13 +374,13 @@ func TestASecondTabWithAWaitingCodeIsRefusedAndTheFirstKeepsIt(t *testing.T) {
 	second := openTab(t, b.Port(), withCode("ABC234"))
 	eq(t, second.next(), map[string]any{"type": "error", "message": textCodeTaken})
 	eq(t, second.waitClosed(), closeRefused)
-	eq(t, b.Connect("ABC234").IsError, false)
+	eq(t, b.Connect(context.Background(), "ABC234").IsError, false)
 }
 
 func TestAResultFromAnotherTabIsIgnored(t *testing.T) {
 	b := startBridge(t, Options{})
 	tab := openTab(t, b.Port(), withCode("ABC234"))
-	b.Connect("ABC234")
+	b.Connect(context.Background(), "ABC234")
 	tab.next() // paired
 	calling := async(func() Result { return b.CallTool(context.Background(), "read_page", nil) })
 	c := tab.next()
@@ -402,7 +402,7 @@ func TestAResultFromAnotherTabIsIgnored(t *testing.T) {
 func pairAndDrop(t *testing.T, b *Bridge) {
 	t.Helper()
 	first := openTab(t, b.Port())
-	b.Connect("ABC234")
+	b.Connect(context.Background(), "ABC234")
 	first.next()
 	_ = first.ws.Close(websocket.StatusNormalClosure, "")
 	first.waitClosed()
@@ -444,4 +444,131 @@ func TestKnowsSaysYesOnlyForTheLastCodeFromTheSameSiteAndPairsNothing(t *testing
 	eq(t, ask("XYZ789", appOrigin), false)
 	eq(t, ask(nil, appOrigin), false)
 	eq(t, b.ListTools(context.Background()), Result{Text: textNotPaired, IsError: true})
+}
+
+// Pairs a tab that then says it is moving to another page and goes.
+func pairAndMove(t *testing.T, b *Bridge) {
+	t.Helper()
+	first := openTab(t, b.Port())
+	b.Connect(context.Background(), "ABC234")
+	first.next()
+	first.send(map[string]any{"type": "moving"})
+	tick()
+	_ = first.ws.Close(websocket.StatusNormalClosure, "")
+	first.waitClosed()
+	tick()
+}
+
+func TestACallWhileThePairedTabMovesWaitsForItsNextPageAndGoesThere(t *testing.T) {
+	b := startBridge(t, Options{})
+	pairAndMove(t, b)
+	listed := async(func() Result { return b.ListTools(context.Background()) })
+	tick()
+	next := openTab(t, b.Port())
+	eq(t, next.next(), map[string]any{"type": "paired"})
+	request := next.next()
+	next.send(map[string]any{"type": "tools", "id": request["id"], "tools": []any{}})
+	eq(t, await(t, listed), Result{Text: "[]"})
+}
+
+func TestConnectWithTheMovingTabsCodeWaitsForItsNextPage(t *testing.T) {
+	b := startBridge(t, Options{})
+	pairAndMove(t, b)
+	connected := async(func() Result { return b.Connect(context.Background(), "abc234") })
+	tick()
+	openTab(t, b.Port(), func(h *hello) { h.title = "About" })
+	eq(t, await(t, connected), Result{Text: textConnected("About")})
+}
+
+func TestAMoveThatNeverComesBackAnswersNotPairedOnceTheWaitRunsOut(t *testing.T) {
+	b := startBridge(t, Options{RejoinWait: time.Second})
+	pairAndMove(t, b)
+	started := time.Now()
+	eq(t, b.ListTools(context.Background()), Result{Text: textNotPaired, IsError: true})
+	// The wait runs from the move, a few ticks before this call.
+	if waited := time.Since(started); waited < 500*time.Millisecond {
+		t.Fatalf("answered after %v, before the wait ran out", waited)
+	}
+}
+
+func TestACallAfterTheMoveIsHeldInsteadOfSentToTheLeavingTab(t *testing.T) {
+	b := startBridge(t, Options{})
+	leaving := openTab(t, b.Port())
+	b.Connect(context.Background(), "ABC234")
+	leaving.next()
+	leaving.send(map[string]any{"type": "moving"})
+	tick()
+	listed := async(func() Result { return b.ListTools(context.Background()) })
+	tick()
+	eq(t, len(leaving.inbox), 0)
+	_ = leaving.ws.Close(websocket.StatusNormalClosure, "")
+	leaving.waitClosed()
+	next := openTab(t, b.Port())
+	eq(t, next.next(), map[string]any{"type": "paired"})
+	request := next.next()
+	next.send(map[string]any{"type": "tools", "id": request["id"], "tools": []any{}})
+	eq(t, await(t, listed), Result{Text: "[]"})
+}
+
+func TestMovingFromATabThatIsNotPairedHoldsNothing(t *testing.T) {
+	b := startBridge(t, Options{RejoinWait: 5 * time.Second})
+	paired := openTab(t, b.Port())
+	b.Connect(context.Background(), "ABC234")
+	paired.next()
+	waiting := openTab(t, b.Port(), withCode("XYZ789"))
+	waiting.send(map[string]any{"type": "moving"})
+	tick()
+	listed := async(func() Result { return b.ListTools(context.Background()) })
+	request := paired.next()
+	paired.send(map[string]any{"type": "tools", "id": request["id"], "tools": []any{}})
+	eq(t, await(t, listed), Result{Text: "[]"})
+}
+
+func TestPairingAnotherCodeReleasesTheHeldCallsToThatTab(t *testing.T) {
+	b := startBridge(t, Options{RejoinWait: 5 * time.Second})
+	pairAndMove(t, b)
+	other := openTab(t, b.Port(), withCode("XYZ789"))
+	listed := async(func() Result { return b.ListTools(context.Background()) })
+	tick()
+	b.Connect(context.Background(), "XYZ789")
+	eq(t, other.next(), map[string]any{"type": "paired"})
+	request := other.next()
+	other.send(map[string]any{"type": "tools", "id": request["id"], "tools": []any{}})
+	eq(t, await(t, listed), Result{Text: "[]"})
+}
+
+func TestConnectWithTheMovedCodeSaysWrongCodeOnceTheWaitRunsOut(t *testing.T) {
+	b := startBridge(t, Options{RejoinWait: 300 * time.Millisecond})
+	pairAndMove(t, b)
+	eq(t, b.Connect(context.Background(), "ABC234"), Result{Text: textWrongCode("ABC234"), IsError: true})
+}
+
+func TestConnectWaitingForTheMovedCodeEndsWithItsContext(t *testing.T) {
+	b := startBridge(t, Options{RejoinWait: 5 * time.Second})
+	pairAndMove(t, b)
+	ctx, cancel := context.WithCancel(context.Background())
+	connected := async(func() Result { return b.Connect(ctx, "ABC234") })
+	tick()
+	cancel()
+	eq(t, await(t, connected), Result{Text: textWrongCode("ABC234"), IsError: true})
+}
+
+func TestATabGoneWithoutMovingAnswersNotPairedAtOnce(t *testing.T) {
+	b := startBridge(t, Options{RejoinWait: 5 * time.Second})
+	pairAndDrop(t, b)
+	started := time.Now()
+	eq(t, b.ListTools(context.Background()), Result{Text: textNotPaired, IsError: true})
+	if waited := time.Since(started); waited > time.Second {
+		t.Fatalf("waited %v for a tab that never said it was moving", waited)
+	}
+}
+
+func TestAnAgentCancellingWhileTheTabMovesIsAnsweredAtOnce(t *testing.T) {
+	b := startBridge(t, Options{RejoinWait: 5 * time.Second})
+	pairAndMove(t, b)
+	ctx, cancel := context.WithCancel(context.Background())
+	listed := async(func() Result { return b.ListTools(ctx) })
+	tick()
+	cancel()
+	eq(t, await(t, listed), Result{Text: textNotPaired, IsError: true})
 }
