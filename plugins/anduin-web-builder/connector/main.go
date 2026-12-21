@@ -13,7 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const version = "0.3.0" // keep in step with .claude-plugin/plugin.json and manifest.json
+const version = "0.4.0" // keep in step with .claude-plugin/plugin.json and manifest.json
 
 type connectInput struct {
 	Code string `json:"code" jsonschema:"The 6-character code from the builder, e.g. K7Q2PX"`
@@ -31,8 +31,8 @@ func newServer(bridge *Bridge) *mcp.Server {
 		Name: "connect_builder",
 		Description: "Connects to the Anduin landing page builder tab the user opened for AI. The user clicks " +
 			"\"Connect your agent\" in the builder and gives you the 6-character code it shows. Call this first.",
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in connectInput) (*mcp.CallToolResult, any, error) {
-		return toolResult(bridge.Connect(in.Code)), nil, nil
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in connectInput) (*mcp.CallToolResult, any, error) {
+		return toolResult(bridge.Connect(ctx, in.Code)), nil, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "list_builder_tools",

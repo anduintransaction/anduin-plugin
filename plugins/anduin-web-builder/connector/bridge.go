@@ -83,6 +83,8 @@ type Options struct {
 	MaxPending   int
 	MaxPayload   int64
 	HelloTimeout time.Duration
+	// How long the agent's calls wait for a tab that said it is moving to another page to re-pair from there.
+	RejoinWait time.Duration
 }
 
 // Bridge pairs one builder tab at a time with the agent and relays its tools.
@@ -99,6 +101,11 @@ type Bridge struct {
 	last   *lastPairing
 	calls  map[int64]*call
 	nextID int64
+	// The paired tab said it is leaving for another builder page, which comes back with its code. Until a tab pairs
+	// (rejoin is then closed) or rejoinUntil, the agent's calls are held rather than sent to the leaving tab.
+	moving      *tab
+	rejoin      chan struct{}
+	rejoinUntil time.Time
 }
 
 type tab struct {
@@ -142,6 +149,9 @@ func Start(opts Options) *Bridge {
 	}
 	if opts.HelloTimeout == 0 {
 		opts.HelloTimeout = 5 * time.Second
+	}
+	if opts.RejoinWait == 0 {
+		opts.RejoinWait = 20 * time.Second
 	}
 	b := &Bridge{
 		opts:    opts,
@@ -235,6 +245,16 @@ func (b *Bridge) accept(w http.ResponseWriter, r *http.Request) {
 			t.send(map[string]any{"type": "knows", "known": known})
 		case "tools", "result":
 			b.answer(t, kind, message)
+		case "moving":
+			b.mu.Lock()
+			if b.paired != nil && b.paired.tab == t {
+				b.moving = t
+				if b.rejoin == nil {
+					b.rejoin = make(chan struct{})
+				}
+				b.rejoinUntil = time.Now().Add(b.opts.RejoinWait)
+			}
+			b.mu.Unlock()
 		}
 	}
 }
@@ -272,12 +292,13 @@ func (b *Bridge) hello(t *tab, message map[string]json.RawMessage) {
 	if b.last != nil && b.last.code == code && b.last.origin == t.origin {
 		previous := b.paired
 		t.title = title
-		b.paired = &pairing{tab: t, code: code}
+		rejoined := b.pair(t, code)
 		b.mu.Unlock()
 		if previous != nil && previous.tab != t {
 			go previous.tab.close(closeReplaced, "replaced")
 		}
 		t.send(map[string]any{"type": "paired"})
+		release(rejoined)
 		return
 	}
 	refusal := ""
@@ -330,6 +351,9 @@ func (b *Bridge) gone(t *tab) {
 	if b.paired != nil && b.paired.tab == t {
 		b.paired = nil
 	}
+	if b.moving == t {
+		b.moving = nil
+	}
 	var orphaned []*call
 	for id, c := range b.calls {
 		if c.tab == t {
@@ -343,13 +367,17 @@ func (b *Bridge) gone(t *tab) {
 	}
 }
 
-// Connect pairs the agent with the tab waiting with this code.
-func (b *Bridge) Connect(rawCode string) Result {
+// Connect pairs the agent with the tab waiting with this code. With the code of a tab moving to another page, it
+// first waits for that page to re-pair, up to RejoinWait or until ctx ends.
+func (b *Bridge) Connect(ctx context.Context, rawCode string) Result {
 	if b.listener == nil {
 		return Result{Text: textPortsBusy, IsError: true}
 	}
 	code := strings.ToUpper(strings.TrimSpace(rawCode))
 	b.mu.Lock()
+	if b.last != nil && b.last.code == code {
+		b.awaitRejoin(ctx)
+	}
 	if b.paired != nil && b.paired.code == code {
 		title := b.paired.tab.title
 		b.mu.Unlock()
@@ -363,13 +391,14 @@ func (b *Bridge) Connect(rawCode string) Result {
 	delete(b.pending, code)
 	// One tab at a time: the tab paired before is closed and goes back to waiting with its own code.
 	previous := b.paired
-	b.paired = &pairing{tab: t, code: code}
+	rejoined := b.pair(t, code)
 	b.last = &lastPairing{code: code, origin: t.origin}
 	b.mu.Unlock()
 	if previous != nil {
 		go previous.tab.close(closeReplaced, "replaced")
 	}
 	t.send(map[string]any{"type": "paired"})
+	release(rejoined)
 	return Result{Text: textConnected(t.title)}
 }
 
@@ -395,9 +424,10 @@ func (b *Bridge) CallTool(ctx context.Context, name string, input json.RawMessag
 }
 
 // No timeout: a theme change waits for the user's answer in the builder. A call ends when the tab answers, the tab
-// disconnects, or the agent cancels.
+// disconnects, or the agent cancels. While the paired tab moves to another page, it is held for up to RejoinWait.
 func (b *Bridge) request(ctx context.Context, message map[string]any) reply {
 	b.mu.Lock()
+	b.awaitRejoin(ctx)
 	if b.paired == nil {
 		b.mu.Unlock()
 		return reply{Result: Result{Text: textNotPaired, IsError: true}}
@@ -428,6 +458,40 @@ func (b *Bridge) request(ctx context.Context, message map[string]any) reply {
 		}
 		t.send(map[string]any{"type": "cancel", "id": id})
 		return reply{Result: Result{Text: textCancelled, IsError: true}}
+	}
+}
+
+// Called with b.mu held. Ends any wait for a moving tab, as whichever tab pairs gets the held calls; it returns the
+// channel to release them with, once the tab has been told it is paired.
+func (b *Bridge) pair(t *tab, code string) chan struct{} {
+	b.paired = &pairing{tab: t, code: code}
+	b.moving = nil
+	rejoined := b.rejoin
+	b.rejoin = nil
+	return rejoined
+}
+
+func release(rejoined chan struct{}) {
+	if rejoined != nil {
+		close(rejoined)
+	}
+}
+
+// Called with b.mu held, and returns with it held. From the paired tab saying it is moving to another page, holds the
+// caller until a tab pairs, the wait runs out or ctx ends, so the agent never sees the builder gone mid-switch.
+func (b *Bridge) awaitRejoin(ctx context.Context) {
+	for b.rejoin != nil && (b.paired == nil || b.paired.tab == b.moving) && time.Now().Before(b.rejoinUntil) &&
+		ctx.Err() == nil {
+		rejoined, until := b.rejoin, b.rejoinUntil
+		b.mu.Unlock()
+		timer := time.NewTimer(time.Until(until))
+		select {
+		case <-rejoined:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+		timer.Stop()
+		b.mu.Lock()
 	}
 }
 
